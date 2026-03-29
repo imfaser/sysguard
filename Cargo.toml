@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0"
 async-trait = "0.1.89"
+chrono = "0.4.44"
 dotenvy = "0.15"
 regex = "1.12.3"
 rig-core = {version = "0.33.0",features = ["all"]}
@@ -13,3 +14,4 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0.18"
 tokio = { version = "1.0", features = ["full"] }
+uuid = { version = "1.23.0", features = ["v4"] }

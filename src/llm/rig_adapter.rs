@@ -1,4 +1,4 @@
-use super::{LlmError, LlmProvider};
+use super::{ChatMessage, FinishReason, LlmError, LlmProvider, RespondOutput, ToolCall};
 use async_trait::async_trait;
 use rig::{
     OneOrMany,
@@ -109,5 +109,111 @@ where
             .map_err(|e| LlmError::RequestFailed(e.to_string()))?;
 
         Ok(Self::extract_text(response.choice))
+    }
+
+    async fn chat_with_tools(
+        &self,
+        messages: Vec<ChatMessage>,
+        tools: Vec<serde_json::Value>,
+    ) -> Result<RespondOutput, anyhow::Error> {
+        use super::RespondResult;
+        use rig::{completion::ToolDefinition, message::AssistantContent};
+
+        let chat_messages: Vec<Message> = messages
+            .iter()
+            .map(|m| match m.role.as_str() {
+                "system" => Message::System {
+                    content: m.content.clone(),
+                },
+                "user" => Message::User {
+                    content: OneOrMany::one(UserContent::Text(Text {
+                        text: m.content.clone(),
+                    })),
+                },
+                "assistant" => Message::Assistant {
+                    id: None,
+                    content: OneOrMany::one(AssistantContent::Text(Text {
+                        text: m.content.clone(),
+                    })),
+                },
+                "tool" => Message::User {
+                    content: OneOrMany::one(UserContent::Text(Text {
+                        text: m.content.clone(),
+                    })),
+                },
+                _ => Message::User {
+                    content: OneOrMany::one(UserContent::Text(Text {
+                        text: m.content.clone(),
+                    })),
+                },
+            })
+            .collect();
+
+        let last_message = chat_messages
+            .last()
+            .cloned()
+            .unwrap_or_else(|| Message::User {
+                content: OneOrMany::one(UserContent::Text(Text {
+                    text: String::new(),
+                })),
+            });
+        let history_len = chat_messages.len().saturating_sub(1);
+        let history: Vec<Message> = chat_messages.into_iter().take(history_len).collect();
+
+        let mut request = self.model.completion_request(last_message);
+        request = request.messages(history);
+
+        if !tools.is_empty() {
+            let tool_defs: Vec<ToolDefinition> = tools
+                .into_iter()
+                .filter_map(|t| serde_json::from_value(t).ok())
+                .collect();
+            request = request.tools(tool_defs);
+        }
+
+        let response = self
+            .model
+            .completion(request.build())
+            .await
+            .map_err(|e| LlmError::RequestFailed(e.to_string()))?;
+
+        let mut text_content = String::new();
+        let mut tool_calls = Vec::new();
+
+        for content in response.choice.into_iter() {
+            match content {
+                AssistantContent::Text(t) => {
+                    text_content.push_str(&t.text);
+                }
+                AssistantContent::ToolCall(tc) => {
+                    tool_calls.push(ToolCall {
+                        id: tc.id,
+                        name: tc.function.name,
+                        arguments: tc.function.arguments,
+                        reasoning: None,
+                    });
+                }
+                _ => {}
+            }
+        }
+
+        if !tool_calls.is_empty() {
+            Ok(RespondOutput {
+                result: RespondResult::ToolCalls {
+                    tool_calls,
+                    content: if text_content.is_empty() {
+                        None
+                    } else {
+                        Some(text_content)
+                    },
+                },
+                finish_reason: FinishReason::ToolCalls,
+            })
+        } else {
+            Ok(RespondOutput {
+                result: RespondResult::Text(text_content),
+                finish_reason: FinishReason::Stop,
+            })
+        }
     }
 }
