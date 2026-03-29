@@ -2,8 +2,10 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 pub mod read_log;
 pub mod search_pattern;
+pub mod summarize;
 pub use read_log::*;
 pub use search_pattern::*;
+pub use summarize::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RiskLevel {
     Low,
